@@ -27,6 +27,20 @@ extension SharedStoreTests {
             await actor.storedAddressIds(forContactId: contactId).located
         }
 
+        @Test func theRequestLimitFlagIsRestoredWithoutASync() async {
+            let counter = CoreDataRequestCountStore()
+            counter.save(RequestCount(count: 3, refused: true))
+            let fetcher = ContactHistoryFetcher(geocoder: NoopGeocoder())
+
+            await fetcher.setMaxRequests(3)
+            #expect(fetcher.hasReachedRequestLimit)
+
+            await fetcher.setMaxRequests(10)
+            #expect(!fetcher.hasReachedRequestLimit)
+
+            counter.save(RequestCount())
+        }
+
         /// Until the host calls `start()`, nothing may touch the store, whether or not access was granted.
         @Test func resetDoesNotWipeTheStoreBeforeStart() async {
             await seedLocation()

@@ -218,8 +218,10 @@ public final class ContactHistoryFetcher {
     /// Until `start()` has been called and access has been granted, nothing is geocoded: the skipped
     /// addresses are looked up from the first sync.
     public func setMaxRequests(_ maxRequests: Int?) async {
-        guard await limiter.setMaxRequests(maxRequests) else { return }
-        hasReachedRequestLimit = false
+        let shouldRetrySkipped = await limiter.setMaxRequests(maxRequests)
+        // Also right after a launch, when requests refused last time are remembered but no sync has finished yet.
+        hasReachedRequestLimit = await limiter.hasRefusedRequests
+        guard shouldRetrySkipped else { return }
         needsRetryPass = true
         await syncIfReady()
     }

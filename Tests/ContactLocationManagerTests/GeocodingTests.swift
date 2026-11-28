@@ -65,6 +65,12 @@ private let address = CNPostalAddress()
         #expect(isOfflineError(wrapped))
     }
 
+    @Test func noProvidersIsAConfigurationErrorNotNoMatch() async {
+        await #expect(throws: GeocodingError.unauthorized) {
+            try await FailoverGeocoder(providers: []).coordinate(for: CNPostalAddress())
+        }
+    }
+
     @Test func allNoMatchReturnsNil() async throws {
         let result = try await FailoverGeocoder(providers: [StubGeocoder(.noMatch), StubGeocoder(.noMatch)])
             .coordinate(for: address)

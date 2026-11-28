@@ -28,6 +28,9 @@ enum GeocoderFactory {
             Logger.geocoding.info("Mapsi not configured (no API key passed), skipping Mapsi")
         }
 
+        if providers.isEmpty {
+            Logger.geocoding.error("No geocoding provider is configured: MapKit is left out and there are no API keys")
+        }
         return FailoverGeocoder(providers: providers)
     }
 }

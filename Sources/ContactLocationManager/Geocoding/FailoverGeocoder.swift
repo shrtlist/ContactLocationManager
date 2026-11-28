@@ -19,6 +19,7 @@ protocol RateLimitClearing: Geocoder {
 /// calls when a sync starts. While one is left out, an address the others can't find throws `.rateLimited`
 /// rather than counting as no match, so it is asked again later.
 /// Stops without trying further providers once the calling task is cancelled.
+/// With no providers at all it throws `.unauthorized`, so nothing is recorded as "no match".
 actor FailoverGeocoder: RateLimitClearing {
     private let providers: [any Geocoder]
     private var rateLimited: Set<Int> = []
@@ -32,6 +33,7 @@ actor FailoverGeocoder: RateLimitClearing {
     }
 
     func coordinate(for postalAddress: CNPostalAddress) async throws(GeocodingError) -> CLLocationCoordinate2D? {
+        guard !providers.isEmpty else { throw .unauthorized }
         var lastError: GeocodingError?
 
         for (index, provider) in providers.enumerated() where !rateLimited.contains(index) {

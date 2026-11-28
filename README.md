@@ -54,7 +54,7 @@ The fetcher doesn't sync by itself. Call `start(maxRequests:)` when you're ready
 
 | Property | Meaning |
 | --- | --- |
-| `contactLocationAnnotations: [ContactLocationAnnotation]` | Every geocoded address, as an `MKAnnotation` with `contact`, `labeledAddress`, `coordinate`, `title` (the contact's name) and `subtitle` (the address). Replaced when a sync pass finishes. Use the `contactKeys:` init parameter to choose which contact fields `contact` has loaded. |
+| `contactLocationAnnotations: [ContactLocationAnnotation]` | Every geocoded address, as an `MKAnnotation` with `contact`, `labeledAddress`, `coordinate`, `title` (the contact's name) and `subtitle` (the address). Replaced when a sync pass finishes. Use the `contactKeys:` parameter of `configure(...)` to choose which contact fields `contact` has loaded. |
 | `ungeocodedAddresses: [UngeocodedAddress]` | Addresses no provider could find (a definite "no match"), each with `contact` (ready for `CNContactViewController(for:)`), `labeledAddress`, `title` and `subtitle`. Addresses skipped for another reason, such as being offline or reaching the request limit, aren't listed. Remembered between launches, and replaced when a sync pass finishes. Show a warning button when it isn't empty, list the addresses, and present the tapped contact in `CNContactViewController` with editing allowed: saving the contact makes the next sync look the address up again, and it leaves the list if it now matches. |
 | `pendingAddressCount: Int` | Addresses that couldn't be asked yet, because of a provider error, a rate limit or the request limit. They are in neither `contactLocationAnnotations` nor `ungeocodedAddresses`, and are looked up again by the next sync. Show it, for example, as "Waiting to retry". |
 | `authorizationStatus: CNAuthorizationStatus` | The current Contacts permission. |
@@ -114,7 +114,7 @@ To change the geocoder after `configure(...)`, call `await fetcher.setGeocoder(_
 1. When the host calls `start(maxRequests:)`, and on every `CNContactStoreDidChange` after that, the fetcher asks Contacts for the changes since its saved history token.
 2. Each added or updated contact has its postal addresses geocoded. Deleted contacts have their locations removed.
 3. Results are written to the store, then `contactLocationAnnotations` is refreshed from it. The token is saved once the changes have been applied.
-4. If the network drops while geocoding (for example `NSURLErrorNotConnectedToInternet`), the sync stops without saving the token. The next sync starts again from the saved token. Changes are idempotent, so ones applied before the pause are applied again without duplicating locations, but their addresses are geocoded again and count towards `maxRequests`.
+4. If the network drops while geocoding (for example `NSURLErrorNotConnectedToInternet`), the sync stops without saving the token. The next sync starts again from the saved token. Changes are idempotent, so ones applied before the pause are applied again without duplicating locations. Addresses that already have an answer aren't looked up or counted again.
 
 CNContactStore's change-history enumerator can't be called from Swift, so a small Objective-C target (`ContactsChangeHistory`) wraps it.
 

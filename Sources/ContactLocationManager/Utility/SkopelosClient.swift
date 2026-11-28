@@ -31,7 +31,21 @@ final class SkopelosClient: Skopelos, @unchecked Sendable {
         return modelURL
     }()
 
-    static let shared = SkopelosClient(sqliteStack: modelURL, allowsConcurrentWritings: false)
+    static let shared = SkopelosClient(coreDataStack: makeStack(), allowsConcurrentWritings: false)
+
+    /// Skopelos reads, and parents its write contexts, on `mainContext`, which it makes a main-queue context.
+    /// Replacing it with a private-queue one under the same root keeps the same chain of contexts, so reads still
+    /// see every write at once, but takes the reads and the merging of writes off the main thread.
+    private static func makeStack() -> CoreDataStack {
+        let stack = CoreDataStack(storeType: .sqlite,
+                                  modelURL: modelURL,
+                                  securityApplicationGroupIdentifier: nil,
+                                  shouldAddStoreAsynchronously: false)
+        let context = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+        context.parent = stack.rootContext
+        stack.mainContext = context
+        return stack
+    }
 
     override func handleError(_ error: NSError) {
         // clients should do the right thing here

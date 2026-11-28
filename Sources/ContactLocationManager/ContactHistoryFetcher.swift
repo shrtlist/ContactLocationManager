@@ -297,7 +297,7 @@ public final class ContactHistoryFetcher {
             (token, contactHistoryChanges) = try await Self.fetchHistory(startingToken: startingToken)
         } catch {
             Logger.contacts.error("Contacts history fetch failed: \(logDescription(of: error), privacy: .public)")
-            if startingToken != nil {
+            if startingToken != nil, isUnusableChangeHistoryToken(error) {
                 await contactActor.saveToken(nil)
                 needsAnotherFetch = true
             } else {

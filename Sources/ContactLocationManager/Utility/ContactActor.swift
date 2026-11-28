@@ -133,7 +133,8 @@ actor ContactActor {
     /// Looks up again the addresses that couldn't be asked earlier (a provider error, or the host's request limit).
     /// Returns true if any of them now has an answer. An address whose text changed since is left to the sync,
     /// which sees the new text. Throws `.offline` or `.cancelled` so the pass can pause.
-    func retryPending() async throws(GeocodingError) -> Bool {
+    /// `progress` gets the share of contacts done so far (0...<1) before each one, and isn't called when nothing is pending.
+    func retryPending(progress: @MainActor (Double) -> Void = { _ in }) async throws(GeocodingError) -> Bool {
         let pending = await SkopelosClient.shared.read { context in
             FailedAddress.SK_all(context).filter(\.needsRetry).map {
                 (contactId: $0.contactId, postalAddressId: $0.postalAddressId, fingerprint: $0.addressFingerprint)
@@ -150,7 +151,9 @@ actor ContactActor {
         }
 
         var answeredAny = false
-        for (contactId, rows) in Dictionary(grouping: pending, by: \.contactId) {
+        let rowsByContact = Dictionary(grouping: pending, by: \.contactId)
+        for (index, (contactId, rows)) in rowsByContact.enumerated() {
+            await progress(Double(index) / Double(rowsByContact.count))
             guard let contact = contactsById[contactId] else {
                 // Deleted, or no longer visible with limited access: nothing left to look up.
                 SkopelosClient.shared.writeSync { context in

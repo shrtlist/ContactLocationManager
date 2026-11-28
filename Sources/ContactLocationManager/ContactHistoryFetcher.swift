@@ -27,7 +27,8 @@ public final class ContactHistoryFetcher {
     public internal(set) var pendingAddressCount = 0
     public private(set) var authorizationStatus: CNAuthorizationStatus
 
-    /// 0...1 while contacts are being processed, `nil` when idle.
+    /// 0...1 while a sync is running, `nil` when idle. It covers reading the history and looking up again
+    /// the addresses that couldn't be asked, as well as applying the changes.
     public private(set) var syncProgress: Double?
 
     /// True when contacts were skipped because the request limit was reached.
@@ -259,7 +260,10 @@ public final class ContactHistoryFetcher {
     private func runSync() async {
         guard !isFetching else { return }
         isFetching = true
-        defer { isFetching = false }
+        defer {
+            isFetching = false
+            syncProgress = nil
+        }
 
         // A provider that was rate limited during the last sync is asked again in this one.
         await limiter.clearRateLimits()
@@ -288,6 +292,7 @@ public final class ContactHistoryFetcher {
     /// requests are spent on work the clear will throw away.
     private func fetchChangesOnce() async {
         retryWhenActive = false
+        syncProgress = 0
 
         let startingToken = await contactActor.savedToken()
         let token: Data?
@@ -307,8 +312,6 @@ public final class ContactHistoryFetcher {
             return
         }
         syncError = nil
-
-        defer { syncProgress = nil }
 
         // Changes are idempotent, so after a pause the same history is simply applied again.
         for (index, contactHistoryChange) in contactHistoryChanges.enumerated() {
@@ -344,7 +347,7 @@ public final class ContactHistoryFetcher {
             return
         }
         do {
-            if try await contactActor.retryPending() {
+            if try await contactActor.retryPending(progress: { [self] fraction in syncProgress = fraction }) {
                 await loadContactLocationAnnotations()
             }
         } catch {

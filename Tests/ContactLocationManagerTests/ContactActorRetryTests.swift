@@ -71,6 +71,28 @@ extension SharedStoreTests {
             await actor.delete(contactIdentifier: contact.identifier)
         }
 
+        @Test @MainActor func aRetryReportsHowManyContactsAreDone() async throws {
+            let geocoder = ScriptedGeocoder(.latitude(3))
+            let actor = actor(geocoder)
+            let first = try await pendingContact(geocoder, actor, failingWith: .unavailable)
+            let second = try await pendingContact(geocoder, actor, failingWith: .unavailable)
+            geocoder.answer = .latitude(3)
+
+            var reported: [Double] = []
+            _ = try await actor.retryPending { reported.append($0) }
+
+            #expect(reported == [0, 0.5])
+            await actor.delete(contactIdentifier: first.identifier)
+            await actor.delete(contactIdentifier: second.identifier)
+        }
+
+        @Test @MainActor func aRetryWithNothingPendingReportsNoProgress() async throws {
+            var reported: [Double] = []
+            _ = try await actor(ScriptedGeocoder(.latitude(3))).retryPending { reported.append($0) }
+
+            #expect(reported.isEmpty)
+        }
+
         @Test func anAddressThatStillCannotBeAskedStaysPending() async throws {
             let geocoder = ScriptedGeocoder(.latitude(1))
             let actor = actor(geocoder)

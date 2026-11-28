@@ -57,7 +57,8 @@ private let address = CNPostalAddress()
 
     @Test func recognizesOfflineURLErrors() {
         #expect(isOfflineError(URLError(.notConnectedToInternet)))
-        #expect(isOfflineError(URLError(.networkConnectionLost)))
+        #expect(isOfflineError(URLError(.dataNotAllowed)))
+        #expect(!isOfflineError(URLError(.networkConnectionLost)))
         #expect(!isOfflineError(URLError(.timedOut)))
         let wrapped = NSError(domain: MKErrorDomain, code: 4,
                               userInfo: [NSUnderlyingErrorKey: URLError(.notConnectedToInternet)])

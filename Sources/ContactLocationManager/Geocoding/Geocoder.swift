@@ -29,7 +29,6 @@ public enum GeocodingError: Error, Sendable {
 func isOfflineError(_ error: Error) -> Bool {
     let offlineCodes: Set<Int> = [
         NSURLErrorNotConnectedToInternet,
-        NSURLErrorNetworkConnectionLost,
         NSURLErrorDataNotAllowed,
         NSURLErrorInternationalRoamingOff,
     ]

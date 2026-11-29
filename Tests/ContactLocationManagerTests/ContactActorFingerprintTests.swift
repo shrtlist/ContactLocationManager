@@ -1,5 +1,5 @@
 import Testing
-import Contacts
+@preconcurrency import Contacts
 import CoreLocation
 @testable import ContactLocationManager
 
@@ -51,6 +51,26 @@ extension SharedStoreTests {
 
             #expect(geocoder.calls == 1)
             #expect(await actor.storedLatitudes(forContactId: contact.identifier).values.first == 7)
+            await actor.delete(contactIdentifier: contact.identifier)
+        }
+
+        /// The stored coordinate was for the old text, so the moved address mustn't be shown there.
+        @Test(arguments: [GeocodingError.offline, .cancelled])
+        func aMovedAddressNotYetAskedHasNoPin(error: GeocodingError) async throws {
+            let geocoder = ScriptedGeocoder(.latitude(7))
+            let contact = makeContact(streets: ["1 Old St", "2 Same St"])
+            let moved = edited(contact, streets: [0: "3 New St"])
+            // The contact store already holds the new address.
+            let actor = ContactActor(geocoder: geocoder, contactKeys: ContactKeys([]),
+                                     loadContacts: { _, _ in [moved.identifier: moved] })
+            try await actor.apply(.insert(contact))
+
+            geocoder.answer = .failure(error)
+            await #expect(throws: error) { try await actor.apply(.update(moved)) }
+
+            let pins = try await actor.fetchAll().filter { $0.contact.identifier == contact.identifier }
+            #expect(pins.map(\.labeledAddress.value.street) == ["2 Same St"])
+
             await actor.delete(contactIdentifier: contact.identifier)
         }
 
@@ -199,6 +219,14 @@ extension SharedStoreTests {
     @Test func differentTextDifferentFingerprint() {
         #expect(address(street: "1 Main St").fingerprint != address(street: "2 Main St").fingerprint)
         #expect(address(street: "1 Main St").fingerprint != address(street: "1 Main St", city: "Springfield").fingerprint)
+    }
+
+    /// A new value for the same fields would hide every stored answer, so this pins it down.
+    @Test func theSameFieldsAlwaysGiveThisValue() {
+        let address = CNMutablePostalAddress()
+        address.street = "1 Main St"
+        address.city = "Springfield"
+        #expect(address.fingerprint == "2:3d1cbd4dccb10fdff07e9d35488551254c873e9c6beae7a5943052a2b0352596")
     }
 
     @Test func doesNotContainTheAddress() {

@@ -294,7 +294,7 @@ public final class ContactHistoryFetcher {
     /// requests are spent on work the clear will throw away.
     private func fetchChangesOnce() async {
         retryWhenActive = false
-        syncProgress = 0
+        advanceSyncProgress(to: 0)
 
         let startingToken = await contactActor.savedToken()
         let token: Data?
@@ -324,7 +324,7 @@ public final class ContactHistoryFetcher {
                 await loadContactLocationAnnotations()
                 return
             }
-            syncProgress = Double(index + 1) / Double(contactHistoryChanges.count)
+            advanceSyncProgress(to: Double(index + 1) / Double(contactHistoryChanges.count))
             guard !startOver else { return }
         }
 
@@ -349,7 +349,7 @@ public final class ContactHistoryFetcher {
             return
         }
         do {
-            let changedAny = try await contactActor.retryPending(progress: { syncProgress = $0 },
+            let changedAny = try await contactActor.retryPending(progress: { advanceSyncProgress(to: $0) },
                                                                  shouldStop: { startOver })
             if changedAny { await loadContactLocationAnnotations() }
         } catch {
@@ -358,6 +358,11 @@ public final class ContactHistoryFetcher {
             return
         }
         hasReachedRequestLimit = await limiter.hasRefusedRequests
+    }
+
+    /// A sync can run several passes, each counting from 0, so the progress holds rather than going back.
+    private func advanceSyncProgress(to fraction: Double) {
+        syncProgress = max(syncProgress ?? 0, fraction)
     }
 
     /// If the contacts can't be read, keeps what is on the map rather than blanking it.

@@ -61,12 +61,15 @@ actor ContactActor {
         }
     }
 
-    /// The addresses a provider found no match for, with their contacts looked up in one request.
+    /// The addresses a geocoder found no match for, with their contacts.
+    /// If an address was edited after the failed lookup, it's left out until the new text is looked up.
     /// With the right `extraKeys` the contacts carry what `CNContactViewController(for:)` needs, so the host can show them as given.
     /// `extraKeys` come from the caller because `CNContactViewController`'s descriptor is main-actor isolated.
     func fetchFailedAddresses(extraKeys: ContactKeys) async throws -> [UngeocodedAddress] {
         let failures = await SkopelosClient.shared.read { context in
-            FailedAddress.SK_all(context).filter { !$0.needsRetry }.map { (contactId: $0.contactId, postalAddressId: $0.postalAddressId) }
+            FailedAddress.SK_all(context).filter { !$0.needsRetry }.map {
+                (contactId: $0.contactId, postalAddressId: $0.postalAddressId, fingerprint: $0.addressFingerprint)
+            }
         }
 
         guard !failures.isEmpty else { return [] }
@@ -76,7 +79,8 @@ actor ContactActor {
 
         return failures.compactMap { failure in
             guard let contact = contactsById[failure.contactId],
-                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == failure.postalAddressId }) else { return nil }
+                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == failure.postalAddressId }),
+                  labeledAddress.value.fingerprint == failure.fingerprint else { return nil }
             return UngeocodedAddress(contact: contact, labeledAddress: labeledAddress)
         }
     }

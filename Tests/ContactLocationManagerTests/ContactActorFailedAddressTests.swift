@@ -1,5 +1,5 @@
 import Testing
-import Contacts
+@preconcurrency import Contacts
 import CoreLocation
 @testable import ContactLocationManager
 
@@ -106,6 +106,27 @@ extension SharedStoreTests {
 
             let stored = await actor.storedAddressIds(forContactId: contact.identifier)
             #expect(stored.failed == Set(ids))
+
+            await actor.delete(contactIdentifier: contact.identifier)
+        }
+
+        /// The "no match" was for the old text, so the corrected one mustn't be listed before it has been asked.
+        @Test(arguments: [GeocodingError.offline, .cancelled])
+        func aCorrectedAddressNotYetAskedIsNotListed(error: GeocodingError) async throws {
+            let geocoder = ScriptedGeocoder(.noMatch)
+            let (contact, _) = self.contact(streets: ["Bad St"])
+            let corrected = edited(contact, streets: [0: "1 Main St"])
+            // The contact store already holds the corrected address.
+            let actor = ContactActor(geocoder: geocoder, contactKeys: ContactKeys([]),
+                                     loadContacts: { _, _ in [corrected.identifier: corrected] })
+            try await actor.apply(.insert(contact))
+
+            geocoder.answer = .failure(error)
+            await #expect(throws: error) { try await actor.apply(.update(corrected)) }
+
+            let listed = try await actor.fetchFailedAddresses(extraKeys: ContactKeys([]))
+                .filter { $0.contact.identifier == contact.identifier }
+            #expect(listed.map(\.labeledAddress.value.street) == [])
 
             await actor.delete(contactIdentifier: contact.identifier)
         }

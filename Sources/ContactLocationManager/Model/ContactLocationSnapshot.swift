@@ -13,4 +13,5 @@ struct ContactLocationSnapshot: Sendable {
     let latitude: CLLocationDegrees
     let longitude: CLLocationDegrees
     let postalAddressId: String
+    let addressFingerprint: String
 }

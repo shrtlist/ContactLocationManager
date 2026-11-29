@@ -35,6 +35,8 @@ actor ContactActor {
     /// store can't return contacts that were never saved.
     private let loadContacts: @Sendable (Set<String>, ContactKeys) throws -> [String: CNContact]
 
+    private var hasUpgradedFingerprints = false
+
     init(geocoder: any Geocoder, contactKeys: ContactKeys,
          loadContacts: @escaping @Sendable (Set<String>, ContactKeys) throws -> [String: CNContact] = ContactActor.loadFromContactStore) {
         self.geocoder = geocoder
@@ -43,10 +45,12 @@ actor ContactActor {
     }
 
     /// Builds an annotation for every ContactLocation, looking up only their contacts in one request.
+    /// If an address was edited after it was located, it's left out until the new text is looked up.
     func fetchAll() async throws -> [ContactLocationAnnotation] {
+        upgradeFingerprintsIfNeeded()
         let contactLocationSnapshots = await SkopelosClient.shared.read { context in
             ContactLocation.SK_all(context).map {
-                ContactLocationSnapshot(contactId: $0.contactId, latitude: $0.latitude, longitude: $0.longitude, postalAddressId: $0.postalAddressId)
+                ContactLocationSnapshot(contactId: $0.contactId, latitude: $0.latitude, longitude: $0.longitude, postalAddressId: $0.postalAddressId, addressFingerprint: $0.addressFingerprint)
             }
         }
 
@@ -56,17 +60,22 @@ actor ContactActor {
 
         return contactLocationSnapshots.compactMap { contactLocationSnapshot in
             guard let contact = contactsById[contactLocationSnapshot.contactId],
-                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == contactLocationSnapshot.postalAddressId }) else { return nil }
+                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == contactLocationSnapshot.postalAddressId }),
+                  labeledAddress.value.fingerprint == contactLocationSnapshot.addressFingerprint else { return nil }
             return ContactLocationAnnotation(contact: contact, labeledAddress: labeledAddress, latitude: contactLocationSnapshot.latitude, longitude: contactLocationSnapshot.longitude)
         }
     }
 
-    /// The addresses a provider found no match for, with their contacts looked up in one request.
+    /// The addresses a geocoder found no match for, with their contacts.
+    /// If an address was edited after the failed lookup, it's left out until the new text is looked up.
     /// With the right `extraKeys` the contacts carry what `CNContactViewController(for:)` needs, so the host can show them as given.
     /// `extraKeys` come from the caller because `CNContactViewController`'s descriptor is main-actor isolated.
     func fetchFailedAddresses(extraKeys: ContactKeys) async throws -> [UngeocodedAddress] {
+        upgradeFingerprintsIfNeeded()
         let failures = await SkopelosClient.shared.read { context in
-            FailedAddress.SK_all(context).filter { !$0.needsRetry }.map { (contactId: $0.contactId, postalAddressId: $0.postalAddressId) }
+            FailedAddress.SK_all(context).filter { !$0.needsRetry }.map {
+                (contactId: $0.contactId, postalAddressId: $0.postalAddressId, fingerprint: $0.addressFingerprint)
+            }
         }
 
         guard !failures.isEmpty else { return [] }
@@ -76,7 +85,8 @@ actor ContactActor {
 
         return failures.compactMap { failure in
             guard let contact = contactsById[failure.contactId],
-                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == failure.postalAddressId }) else { return nil }
+                  let labeledAddress = contact.postalAddresses.first(where: { $0.identifier == failure.postalAddressId }),
+                  labeledAddress.value.fingerprint == failure.fingerprint else { return nil }
             return UngeocodedAddress(contact: contact, labeledAddress: labeledAddress)
         }
     }
@@ -125,6 +135,7 @@ actor ContactActor {
     /// the user to correct; one that couldn't be asked is kept for `retryPending()`, and loses its old pin,
     /// because the address changed and the old pin belongs to a different one.
     func update(with contact: CNContact) async throws(GeocodingError) {
+        upgradeFingerprintsIfNeeded()
         let answered = await answeredFingerprints(forContactId: contact.identifier)
         let needsLookup = contact.postalAddresses.filter { answered[$0.identifier] != $0.value.fingerprint }
         try await lookUpAndStore(needsLookup, for: contact)
@@ -138,6 +149,7 @@ actor ContactActor {
     /// `shouldStop` is asked before each contact; once it returns true the rest stay as they are.
     func retryPending(progress: @MainActor (Double) -> Void = { _ in },
                       shouldStop: @MainActor () -> Bool = { false }) async throws(GeocodingError) -> Bool {
+        upgradeFingerprintsIfNeeded()
         let pendingAddresses = await SkopelosClient.shared.read { context in
             FailedAddress.SK_all(context).filter(\.needsRetry).map {
                 (contactId: $0.contactId, postalAddressId: $0.postalAddressId, fingerprint: $0.addressFingerprint)
@@ -213,6 +225,68 @@ actor ContactActor {
             contactsById[contact.identifier] = contact
         }
         return contactsById
+    }
+
+    /// Replaces stored fingerprints made from the formatted address with ones made from its fields, before
+    /// any is compared. Synchronous, so nothing else on this actor can run part way through.
+    ///
+    /// One that matches the address's formatted text keeps its answer. One that doesn't was made for other text,
+    /// or under another region, so the address waits for `retryPending()`. A contact that can't be read keeps
+    /// its rows as they are, to be upgraded on a later launch.
+    private func upgradeFingerprintsIfNeeded() {
+        guard !hasUpgradedFingerprints else { return }
+        var contactIds = Set<String>()
+        SkopelosClient.shared.writeSync { context in
+            let ids = ContactLocation.SK_all(context).filter { Self.isFormatted($0.addressFingerprint) }.map(\.contactId)
+                + FailedAddress.SK_all(context).filter { Self.isFormatted($0.addressFingerprint) }.map(\.contactId)
+            contactIds = Set(ids)
+        }
+        guard !contactIds.isEmpty else {
+            hasUpgradedFingerprints = true
+            return
+        }
+
+        let contactsById: [String: CNContact]
+        do {
+            contactsById = try loadContacts(contactIds, contactKeys)
+        } catch {
+            Logger.contacts.error("Contact fetch for fingerprint upgrade failed: \(logDescription(of: error), privacy: .public)")
+            return
+        }
+        SkopelosClient.shared.writeSync { context in
+            Self.upgradeFingerprints(for: contactsById, in: context)
+        }
+        hasUpgradedFingerprints = true
+    }
+
+    private static func isFormatted(_ fingerprint: String) -> Bool {
+        !fingerprint.hasPrefix(CNPostalAddress.fingerprintPrefix)
+    }
+
+    private static func upgradeFingerprints(for contactsById: [String: CNContact], in context: NSManagedObjectContext) {
+        func address(_ contactId: String, _ postalAddressId: String) -> CNPostalAddress? {
+            contactsById[contactId]?.postalAddresses.first { $0.identifier == postalAddressId }?.value
+        }
+
+        for failure in FailedAddress.SK_all(context) where isFormatted(failure.addressFingerprint) {
+            guard let address = address(failure.contactId, failure.postalAddressId) else { continue }
+            if failure.addressFingerprint != address.formattedFingerprint { failure.needsRetry = true }
+            failure.addressFingerprint = address.fingerprint
+        }
+
+        for location in ContactLocation.SK_all(context) where isFormatted(location.addressFingerprint) {
+            guard let address = address(location.contactId, location.postalAddressId) else { continue }
+            if location.addressFingerprint == address.formattedFingerprint {
+                location.addressFingerprint = address.fingerprint
+            } else {
+                let row = FailedAddress.SK_create(context)
+                row.contactId = location.contactId
+                row.postalAddressId = location.postalAddressId
+                row.addressFingerprint = address.fingerprint
+                row.needsRetry = true
+                location.SK_remove(context)
+            }
+        }
     }
 
     private enum Lookup {

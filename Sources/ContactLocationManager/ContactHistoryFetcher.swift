@@ -207,7 +207,6 @@ public final class ContactHistoryFetcher {
     /// Until `start()` has been called and access has been granted, nothing is cleared or geocoded:
     /// the reset waits for the first sync.
     public func reset() async {
-        hasReachedRequestLimit = false
         startOver = true
         await syncIfReady()
     }
@@ -278,6 +277,7 @@ public final class ContactHistoryFetcher {
                 contactLocationAnnotations = []
                 ungeocodedAddresses = []
                 pendingAddressCount = 0
+                hasReachedRequestLimit = false
                 continue
             }
             if needsAnotherFetch {
@@ -342,18 +342,19 @@ public final class ContactHistoryFetcher {
     }
 
     /// Looks up again the addresses that couldn't be asked earlier. Stops, like a history pass, when the
-    /// device is offline or the task is cancelled.
+    /// device is offline or the task is cancelled, and after the current contact once a clear has been asked for.
     private func retryPendingOnce() async {
         if await limiter.isAtRequestLimit {
             hasReachedRequestLimit = await limiter.hasRefusedRequests
             return
         }
         do {
-            if try await contactActor.retryPending(progress: { [self] fraction in syncProgress = fraction }) {
-                await loadContactLocationAnnotations()
-            }
+            let changedAny = try await contactActor.retryPending(progress: { syncProgress = $0 },
+                                                                 shouldStop: { startOver })
+            if changedAny { await loadContactLocationAnnotations() }
         } catch {
             retryWhenActive = true
+            await loadContactLocationAnnotations()
             return
         }
         hasReachedRequestLimit = await limiter.hasRefusedRequests

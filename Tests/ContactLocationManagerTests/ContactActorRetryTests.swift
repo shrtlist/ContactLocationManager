@@ -93,6 +93,21 @@ extension SharedStoreTests {
             #expect(reported.isEmpty)
         }
 
+        @Test @MainActor func aRetryStopsAfterTheCurrentContactWhenAsked() async throws {
+            let geocoder = ScriptedGeocoder(.latitude(3))
+            let actor = actor(geocoder)
+            let first = try await pendingContact(geocoder, actor, failingWith: .unavailable)
+            let second = try await pendingContact(geocoder, actor, failingWith: .unavailable)
+            geocoder.answer = .latitude(3)
+            let callsBefore = geocoder.calls
+
+            _ = try await actor.retryPending(shouldStop: { geocoder.calls > callsBefore })
+
+            #expect(geocoder.calls == callsBefore + 1)
+            await actor.delete(contactIdentifier: first.identifier)
+            await actor.delete(contactIdentifier: second.identifier)
+        }
+
         @Test func anAddressThatStillCannotBeAskedStaysPending() async throws {
             let geocoder = ScriptedGeocoder(.latitude(1))
             let actor = actor(geocoder)
@@ -159,8 +174,9 @@ extension SharedStoreTests {
             let contact = try await pendingContact(geocoder, actor, failingWith: .unavailable)
             book.set(nil, id: contact.identifier)
 
-            _ = try await actor.retryPending()
+            let changed = try await actor.retryPending()
 
+            #expect(changed)
             #expect(await actor.storedAddressIds(forContactId: contact.identifier).pending.isEmpty)
             await actor.delete(contactIdentifier: contact.identifier)
         }

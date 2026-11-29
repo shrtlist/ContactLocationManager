@@ -131,28 +131,32 @@ actor ContactActor {
     }
     
     /// Looks up again the addresses that couldn't be asked earlier (a provider error, or the host's request limit).
-    /// Returns true if any of them now has an answer. An address whose text changed since is left to the sync,
-    /// which sees the new text. Throws `.offline` or `.cancelled` so the pass can pause.
+    /// Returns true if anything to publish changed: an address got an answer, or a vanished contact's rows were
+    /// removed. An address whose text changed since is left to the sync, which sees the new text.
+    /// Throws `.offline` or `.cancelled` so the pass can pause.
     /// `progress` gets the share of contacts done so far (0...<1) before each one, and isn't called when nothing is pending.
-    func retryPending(progress: @MainActor (Double) -> Void = { _ in }) async throws(GeocodingError) -> Bool {
-        let pending = await SkopelosClient.shared.read { context in
+    /// `shouldStop` is asked before each contact; once it returns true the rest stay as they are.
+    func retryPending(progress: @MainActor (Double) -> Void = { _ in },
+                      shouldStop: @MainActor () -> Bool = { false }) async throws(GeocodingError) -> Bool {
+        let pendingAddresses = await SkopelosClient.shared.read { context in
             FailedAddress.SK_all(context).filter(\.needsRetry).map {
                 (contactId: $0.contactId, postalAddressId: $0.postalAddressId, fingerprint: $0.addressFingerprint)
             }
         }
-        guard !pending.isEmpty else { return false }
+        guard !pendingAddresses.isEmpty else { return false }
 
         let contactsById: [String: CNContact]
         do {
-            contactsById = try loadContacts(Set(pending.map(\.contactId)), contactKeys)
+            contactsById = try loadContacts(Set(pendingAddresses.map(\.contactId)), contactKeys)
         } catch {
             Logger.contacts.error("Contact fetch for retry failed: \(logDescription(of: error), privacy: .public)")
             return false
         }
 
-        var answeredAny = false
-        let rowsByContact = Dictionary(grouping: pending, by: \.contactId)
+        var changedAny = false
+        let rowsByContact = Dictionary(grouping: pendingAddresses, by: \.contactId)
         for (index, (contactId, rows)) in rowsByContact.enumerated() {
+            if await shouldStop() { break }
             await progress(Double(index) / Double(rowsByContact.count))
             guard let contact = contactsById[contactId] else {
                 // Deleted, or no longer visible with limited access: nothing left to look up.
@@ -161,6 +165,7 @@ actor ContactActor {
                         row.SK_remove(context)
                     }
                 }
+                changedAny = true
                 continue
             }
 
@@ -170,9 +175,9 @@ actor ContactActor {
             guard !addresses.isEmpty else { continue }
 
             let lookups = try await lookUpAndStore(addresses, for: contact)
-            if lookups.values.contains(where: { if case .retry = $0 { false } else { true } }) { answeredAny = true }
+            if lookups.values.contains(where: { if case .retry = $0 { false } else { true } }) { changedAny = true }
         }
-        return answeredAny
+        return changedAny
     }
 
     func delete(contactIdentifier: String) {

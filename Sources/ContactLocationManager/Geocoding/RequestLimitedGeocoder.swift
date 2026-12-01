@@ -41,8 +41,11 @@ actor RequestLimitedGeocoder: Geocoder {
     func coordinate(for postalAddress: CNPostalAddress) async throws(GeocodingError) -> CLLocationCoordinate2D? {
         await load()
         if let maxRequests, state.count >= maxRequests {
-            state.refused = true
-            store.save(state)
+            // Saved once, not for each of the addresses refused after the first.
+            if !state.refused {
+                state.refused = true
+                store.save(state)
+            }
             throw .requestLimitReached
         }
 

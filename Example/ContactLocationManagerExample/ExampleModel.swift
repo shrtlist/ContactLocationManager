@@ -46,7 +46,7 @@ final class ExampleModel {
     /// Creates the shared fetcher from the saved settings. Called once, at launch, before `ExampleModel()`.
     static func configureFetcher() {
         let defaults = UserDefaults.standard
-        registerDefaults()
+        defaults.register(defaults: ["usesMapKit": true, "usesMapsi": true, "usesGoogle": true, "maxRequests": 20])
         let usesMapsi = defaults.bool(forKey: "usesMapsi")
         let usesGoogle = defaults.bool(forKey: "usesGoogle")
         let activeMapsiKey = usesMapsi ? key("MapsiAPIKey") : nil
@@ -61,14 +61,9 @@ final class ExampleModel {
         }
     }
 
-    private static func registerDefaults() {
-        UserDefaults.standard.register(defaults: ["usesMapKit": true, "usesMapsi": true, "usesGoogle": true, "maxRequests": 20])
-    }
-
     /// `configureFetcher()` must have run first.
     init() {
         let defaults = UserDefaults.standard
-        Self.registerDefaults()
         let usesMockGeocoder = defaults.bool(forKey: "usesMockGeocoder")
         let usesMapKit = defaults.bool(forKey: "usesMapKit")
         let usesMapsi = defaults.bool(forKey: "usesMapsi")

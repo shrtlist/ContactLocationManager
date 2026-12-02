@@ -1,3 +1,4 @@
+import AddressGeocoder
 import Testing
 @preconcurrency import Contacts
 import CoreLocation
@@ -66,7 +67,7 @@ extension SharedStoreTests {
         }
 
         /// Not the user's to fix, so it isn't listed. It waits for `retryPending()` instead.
-        @Test(arguments: [GeocodingError.requestLimitReached, .unavailable, .unauthorized, .rateLimited])
+        @Test(arguments: [GeocodingError.unavailable, .unauthorized, .rateLimited])
         func anAddressThatCouldNotBeAskedWaitsForARetry(error: GeocodingError) async throws {
             let actor = actor(ScriptedGeocoder(.failure(error)))
             let (contact, ids) = self.contact(streets: ["1 Main St"])

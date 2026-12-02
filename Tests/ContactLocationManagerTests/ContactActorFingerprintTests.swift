@@ -1,3 +1,4 @@
+import AddressGeocoder
 import Testing
 @preconcurrency import Contacts
 import CoreLocation
@@ -39,7 +40,7 @@ extension SharedStoreTests {
         }
 
         /// An outage or the request limit while the user edits something else must not cost the contact its pin.
-        @Test(arguments: [GeocodingError.requestLimitReached, .unavailable, .unauthorized, .invalidRequest, .offline, .rateLimited])
+        @Test(arguments: [GeocodingError.unavailable, .unauthorized, .invalidRequest, .offline, .rateLimited])
         func aFailureWhileAnUnrelatedFieldChangesKeepsThePin(error: GeocodingError) async throws {
             let geocoder = ScriptedGeocoder(.latitude(7))
             let actor = actor(geocoder)
@@ -155,7 +156,7 @@ extension SharedStoreTests {
         }
 
         /// The old pin is for the old address, so it must not stay on the map.
-        @Test(arguments: [GeocodingError.requestLimitReached, .unavailable, .rateLimited])
+        @Test(arguments: [GeocodingError.unavailable, .rateLimited])
         func aChangedAddressThatCouldNotBeAskedLosesItsOldPin(error: GeocodingError) async throws {
             let geocoder = ScriptedGeocoder(.latitude(1))
             let actor = actor(geocoder)

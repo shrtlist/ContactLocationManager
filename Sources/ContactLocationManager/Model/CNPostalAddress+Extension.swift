@@ -5,15 +5,11 @@
 //  Created by Marco Abundo on 10/12/26.
 //
 
+import AddressGeocoder
 import Contacts
 import CryptoKit
 
 extension CNPostalAddress {
-    var addressString: String {
-        CNPostalAddressFormatter.string(from: self, style: .mailingAddress)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Marks a fingerprint made from the address's fields. One without it is a `formattedFingerprint`.
     static let fingerprintPrefix = "2:"
 

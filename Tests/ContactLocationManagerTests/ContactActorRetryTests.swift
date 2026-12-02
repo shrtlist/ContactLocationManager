@@ -1,3 +1,4 @@
+import AddressGeocoder
 import Testing
 import Contacts
 import CoreLocation
@@ -38,7 +39,7 @@ extension SharedStoreTests {
             return contact
         }
 
-        @Test(arguments: [GeocodingError.unavailable, .unauthorized, .requestLimitReached, .rateLimited])
+        @Test(arguments: [GeocodingError.unavailable, .unauthorized, .rateLimited])
         func aRetryStoresTheLocationOnceTheAddressCanBeAsked(error: GeocodingError) async throws {
             let geocoder = ScriptedGeocoder(.latitude(3))
             let actor = actor(geocoder)
@@ -51,6 +52,43 @@ extension SharedStoreTests {
             #expect(answered)
             #expect(stored.located == Set(contact.postalAddresses.map(\.identifier)))
             #expect(stored.pending.isEmpty)
+            await actor.delete(contactIdentifier: contact.identifier)
+        }
+
+        /// At the request limit the geocoder isn't called at all, and the addresses wait for a retry.
+        @Test func atTheRequestLimitTheGeocoderIsNotCalled() async throws {
+            let geocoder = ScriptedGeocoder(.latitude(3))
+            let limiter = RequestLimiter(maxRequests: 1, store: InMemoryRequestCountStore())
+            let book = book
+            let actor = ContactActor(geocoder: geocoder, limiter: limiter, contactKeys: ContactKeys([]),
+                                     loadContacts: { ids, _ in book.find(ids) })
+            let contact = makeContact(streets: ["1 Main St", "2 Main St"])
+            book.set(contact, id: contact.identifier)
+
+            try await actor.apply(.insert(contact))
+
+            let stored = await actor.storedAddressIds(forContactId: contact.identifier)
+            #expect(geocoder.calls == 1)
+            #expect(stored.located.count == 1)
+            #expect(stored.pending.count == 1)
+            #expect(await limiter.hasRefusedRequests)
+            await actor.delete(contactIdentifier: contact.identifier)
+        }
+
+        /// A lookup that got no answer is given back, so it doesn't use up the limit.
+        @Test func aFailedLookupDoesntUseUpTheRequestLimit() async throws {
+            let geocoder = ScriptedGeocoder(.failure(.unavailable))
+            let limiter = RequestLimiter(maxRequests: 1, store: InMemoryRequestCountStore())
+            let book = book
+            let actor = ContactActor(geocoder: geocoder, limiter: limiter, contactKeys: ContactKeys([]),
+                                     loadContacts: { ids, _ in book.find(ids) })
+            let contact = makeContact(streets: ["1 Main St", "2 Main St"])
+            book.set(contact, id: contact.identifier)
+
+            try await actor.apply(.insert(contact))
+
+            #expect(geocoder.calls == 2)
+            #expect(await !limiter.hasRefusedRequests)
             await actor.delete(contactIdentifier: contact.identifier)
         }
 

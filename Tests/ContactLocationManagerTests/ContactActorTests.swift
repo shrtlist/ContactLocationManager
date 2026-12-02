@@ -1,3 +1,4 @@
+import AddressGeocoder
 import Testing
 import Contacts
 import CoreLocation

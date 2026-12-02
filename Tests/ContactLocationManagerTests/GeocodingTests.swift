@@ -3,9 +3,10 @@ import Contacts
 import CoreLocation
 import MapKit
 import Synchronization
+import AddressGeocoder
 @testable import ContactLocationManager
 
-private final class StubGeocoder: Geocoder {
+final class StubGeocoder: Geocoder {
     enum Outcome: Sendable { case coordinate(Double), noMatch, failure(GeocodingError) }
     let outcome: Outcome
     private let callCount = Mutex(0)
@@ -25,240 +26,76 @@ private final class StubGeocoder: Geocoder {
 
 private let address = CNPostalAddress()
 
-@Suite struct FailoverGeocoderTests {
-    @Test func returnsFirstMatch() async throws {
-        let first = StubGeocoder(.coordinate(1)), second = StubGeocoder(.coordinate(2))
-        let result = try await FailoverGeocoder(providers: [first, second]).coordinate(for: address)
-        #expect(result?.latitude == 1)
-        #expect(second.calls == 0)
+@Suite struct RequestLimiterTests {
+    private func limiter(_ maxRequests: Int?) -> RequestLimiter {
+        RequestLimiter(maxRequests: maxRequests, store: InMemoryRequestCountStore())
     }
 
-    @Test func failsOverOnNoMatchAndOnErrors() async throws {
-        let providers: [StubGeocoder] = [.init(.noMatch), .init(.failure(.unavailable)), .init(.coordinate(3))]
-        let result = try await FailoverGeocoder(providers: providers).coordinate(for: address)
-        #expect(result?.latitude == 3)
+    @Test func refusesOnceTheLimitIsReached() async {
+        let limiter = limiter(2)
+        #expect(await limiter.reserve())
+        #expect(await limiter.reserve())
+        #expect(await !limiter.reserve())
+        #expect(await limiter.hasRefusedRequests)
     }
 
-    @Test func invalidRequestDoesNotFailOver() async {
-        let first = StubGeocoder(.failure(.invalidRequest)), second = StubGeocoder(.coordinate(2))
-        await #expect(throws: GeocodingError.invalidRequest) {
-            try await FailoverGeocoder(providers: [first, second]).coordinate(for: address)
-        }
-        #expect(second.calls == 0)
+    @Test func isAtLimitOnceTheLimitIsUsedUp() async {
+        let limiter = limiter(2)
+        #expect(await !limiter.isAtRequestLimit)
+        _ = await limiter.reserve()
+        #expect(await !limiter.isAtRequestLimit)
+        _ = await limiter.reserve()
+        #expect(await limiter.isAtRequestLimit)
+        _ = await limiter.setMaxRequests(3)
+        #expect(await !limiter.isAtRequestLimit)
     }
 
-    @Test func offlineDoesNotFailOver() async {
-        let first = StubGeocoder(.failure(.offline)), second = StubGeocoder(.coordinate(2))
-        await #expect(throws: GeocodingError.offline) {
-            try await FailoverGeocoder(providers: [first, second]).coordinate(for: address)
-        }
-        #expect(second.calls == 0)
+    @Test func noLimitIsNeverAtLimit() async {
+        let limiter = limiter(nil)
+        _ = await limiter.reserve()
+        #expect(await !limiter.isAtRequestLimit)
     }
 
-    @Test func recognizesOfflineURLErrors() {
-        #expect(isOfflineError(URLError(.notConnectedToInternet)))
-        #expect(isOfflineError(URLError(.dataNotAllowed)))
-        #expect(!isOfflineError(URLError(.networkConnectionLost)))
-        #expect(!isOfflineError(URLError(.timedOut)))
-        let wrapped = NSError(domain: MKErrorDomain, code: 4,
-                              userInfo: [NSUnderlyingErrorKey: URLError(.notConnectedToInternet)])
-        #expect(isOfflineError(wrapped))
+    @Test func noLimitMeansNoRefusals() async {
+        let limiter = limiter(nil)
+        for _ in 0..<50 { #expect(await limiter.reserve()) }
+        #expect(await !limiter.hasRefusedRequests)
     }
 
-    @Test func noProvidersIsAConfigurationErrorNotNoMatch() async {
-        await #expect(throws: GeocodingError.unauthorized) {
-            try await FailoverGeocoder(providers: []).coordinate(for: CNPostalAddress())
-        }
-    }
-
-    @Test func allNoMatchReturnsNil() async throws {
-        let result = try await FailoverGeocoder(providers: [StubGeocoder(.noMatch), StubGeocoder(.noMatch)])
-            .coordinate(for: address)
-        #expect(result == nil)
-    }
-
-    @Test func rethrowsLastErrorWhenNothingMatches() async {
-        let providers: [StubGeocoder] = [.init(.noMatch), .init(.failure(.unauthorized))]
-        await #expect(throws: GeocodingError.unauthorized) {
-            try await FailoverGeocoder(providers: providers).coordinate(for: address)
-        }
-    }
-
-    @Test func rateLimitedProviderIsLeftOutUntilCleared() async throws {
-        let limited = StubGeocoder(.failure(.rateLimited)), backup = StubGeocoder(.coordinate(2))
-        let geocoder = FailoverGeocoder(providers: [limited, backup])
-
-        _ = try await geocoder.coordinate(for: address)
-        _ = try await geocoder.coordinate(for: address)
-        #expect(limited.calls == 1)
-
-        await geocoder.clearRateLimits()
-        _ = try await geocoder.coordinate(for: address)
-        #expect(limited.calls == 2)
-    }
-
-    @Test func aRateLimitedOnlyProviderIsNotAskedAgainAndNothingWaits() async {
-        let limited = StubGeocoder(.failure(.rateLimited))
-        let geocoder = FailoverGeocoder(providers: [limited])
-
+    @Test func aRefundedRequestDoesntCount() async {
+        let limiter = limiter(1)
         for _ in 0..<3 {
-            await #expect(throws: GeocodingError.rateLimited) { try await geocoder.coordinate(for: address) }
+            #expect(await limiter.reserve())
+            await limiter.refund()
         }
-
-        #expect(limited.calls == 1)
+        #expect(await !limiter.hasRefusedRequests)
     }
 
-    /// The provider that is left out might have found it, so the address must not be stored as a no match.
-    @Test func noMatchWhileAnotherProviderIsLeftOutLeavesTheAddressForLater() async {
-        let limited = StubGeocoder(.failure(.rateLimited))
-        let geocoder = FailoverGeocoder(providers: [StubGeocoder(.noMatch), limited])
+    @Test func raisingTheLimitAfterARefusalAsksForAResync() async {
+        let limiter = limiter(1)
+        _ = await limiter.reserve()
+        _ = await limiter.reserve()
 
-        await #expect(throws: GeocodingError.rateLimited) { try await geocoder.coordinate(for: address) }
-        await #expect(throws: GeocodingError.rateLimited) { try await geocoder.coordinate(for: address) }
-        #expect(limited.calls == 1)
-    }
-}
-
-@Suite struct ResponseParsingTests {
-    @Test func mapsi() throws {
-        let json = #"{"results":[{"coordinates":{"lat":48.8584,"lon":2.2945},"formatted_address":"x"}]}"#
-        let c = try MapsiGeocoder.parse(Data(json.utf8))
-        #expect(c?.latitude == 48.8584 && c?.longitude == 2.2945)
-        #expect(try MapsiGeocoder.parse(Data(#"{"results":[]}"#.utf8)) == nil)
-    }
-
-    @Test func googleOK() throws {
-        let json = #"{"status":"OK","results":[{"geometry":{"location":{"lat":37.4,"lng":-122.1}}}]}"#
-        let c = try GoogleGeocoder.parse(Data(json.utf8))
-        #expect(c?.latitude == 37.4 && c?.longitude == -122.1)
-    }
-
-    @Test func googleZeroResultsIsNoMatch() throws {
-        #expect(try GoogleGeocoder.parse(Data(#"{"status":"ZERO_RESULTS","results":[]}"#.utf8)) == nil)
-    }
-
-    @Test(arguments: [
-        ("OVER_QUERY_LIMIT", GeocodingError.rateLimited),
-        ("REQUEST_DENIED", .unauthorized),
-        ("INVALID_REQUEST", .invalidRequest),
-        ("UNKNOWN_ERROR", .unavailable),
-    ])
-    func googleErrorStatuses(status: String, expected: GeocodingError) {
-        #expect(throws: expected) {
-            try GoogleGeocoder.parse(Data(#"{"status":"\#(status)"}"#.utf8))
-        }
-    }
-}
-
-@Suite struct GoogleRequestTests {
-    private let address: CNPostalAddress = {
-        let a = CNMutablePostalAddress()
-        a.street = "1 Infinite Loop"
-        a.city = "Cupertino"
-        return a
-    }()
-
-    @Test func sendsBundleIdentifierHeader() {
-        let geocoder = GoogleGeocoder(apiKey: "k", bundleIdentifier: "com.example.app")
-        let request = geocoder.makeRequest(for: address)
-        #expect(request.value(forHTTPHeaderField: "X-Ios-Bundle-Identifier") == "com.example.app")
-        #expect(request.url?.absoluteString.contains("key=k") == true)
-    }
-
-    @Test func omitsHeaderWithoutBundleIdentifier() {
-        let geocoder = GoogleGeocoder(apiKey: "k", bundleIdentifier: nil)
-        #expect(geocoder.makeRequest(for: address).value(forHTTPHeaderField: "X-Ios-Bundle-Identifier") == nil)
-    }
-}
-
-private struct CancelledSecondProviderGeocoder: Geocoder {
-    func coordinate(for address: CNPostalAddress) async throws(GeocodingError) -> CLLocationCoordinate2D? {
-        // Like URLSession and MapKit, report cancellation as an ordinary failure.
-        do { try await Task.sleep(for: .seconds(60)) } catch { throw .unavailable }
-        return nil
-    }
-}
-
-@Suite struct FailoverCancellationTests {
-    @Test func cancelledTaskDoesNotReachTheNextProvider() async {
-        let backup = StubGeocoder(.coordinate(2))
-        let geocoder = FailoverGeocoder(providers: [CancelledSecondProviderGeocoder(), backup])
-        let task = Task { try await geocoder.coordinate(for: address) }
-        try? await Task.sleep(for: .milliseconds(100))
-        task.cancel()
-
-        await #expect(throws: GeocodingError.cancelled) { try await task.value }
-        #expect(backup.calls == 0)
-    }
-}
-
-@Suite struct RequestLimitedGeocoderTests {
-    @Test func refusesOnceTheLimitIsReached() async throws {
-        let base = StubGeocoder(.coordinate(1))
-        let geocoder = RequestLimitedGeocoder(geocoder: base, maxRequests: 2, store: InMemoryRequestCountStore())
-        _ = try await geocoder.coordinate(for: address)
-        _ = try await geocoder.coordinate(for: address)
-        await #expect(throws: GeocodingError.requestLimitReached) { try await geocoder.coordinate(for: address) }
-        #expect(base.calls == 2)
-        #expect(await geocoder.hasRefusedRequests)
-    }
-
-    @Test func isAtLimitOnceTheLimitIsUsedUp() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: 2, store: InMemoryRequestCountStore())
-        #expect(await !geocoder.isAtRequestLimit)
-        _ = try await geocoder.coordinate(for: address)
-        #expect(await !geocoder.isAtRequestLimit)
-        _ = try await geocoder.coordinate(for: address)
-        #expect(await geocoder.isAtRequestLimit)
-        _ = await geocoder.setMaxRequests(3)
-        #expect(await !geocoder.isAtRequestLimit)
-    }
-
-    @Test func noLimitIsNeverAtLimit() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: nil, store: InMemoryRequestCountStore())
-        _ = try await geocoder.coordinate(for: address)
-        #expect(await !geocoder.isAtRequestLimit)
-    }
-
-    @Test func noLimitMeansNoRefusals() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: nil, store: InMemoryRequestCountStore())
-        for _ in 0..<50 { _ = try await geocoder.coordinate(for: address) }
-        #expect(await !geocoder.hasRefusedRequests)
-    }
-
-    @Test func failedRequestsDontCount() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.failure(.unavailable)), maxRequests: 1, store: InMemoryRequestCountStore())
-        for _ in 0..<3 {
-            await #expect(throws: GeocodingError.unavailable) { try await geocoder.coordinate(for: address) }
-        }
-        #expect(await !geocoder.hasRefusedRequests)
-    }
-
-    @Test func raisingTheLimitAfterARefusalAsksForAResync() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: 1, store: InMemoryRequestCountStore())
-        _ = try await geocoder.coordinate(for: address)
-        _ = try? await geocoder.coordinate(for: address)
-
-        let needsResync = await geocoder.setMaxRequests(nil)
+        let needsResync = await limiter.setMaxRequests(nil)
         #expect(needsResync)
-        #expect(await !geocoder.hasRefusedRequests)
-        _ = try await geocoder.coordinate(for: address)
+        #expect(await !limiter.hasRefusedRequests)
+        #expect(await limiter.reserve())
     }
 
-    @Test func discardCountAllowsRequestsAgain() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: 1, store: InMemoryRequestCountStore())
-        _ = try await geocoder.coordinate(for: address)
-        _ = try? await geocoder.coordinate(for: address)
+    @Test func discardCountAllowsRequestsAgain() async {
+        let limiter = limiter(1)
+        _ = await limiter.reserve()
+        _ = await limiter.reserve()
 
-        await geocoder.discardCount()
-        #expect(await !geocoder.hasRefusedRequests)
-        _ = try await geocoder.coordinate(for: address)
+        await limiter.discardCount()
+        #expect(await !limiter.hasRefusedRequests)
+        #expect(await limiter.reserve())
     }
 
-    @Test func raisingTheLimitWithoutARefusalNeedsNoResync() async throws {
-        let geocoder = RequestLimitedGeocoder(geocoder: StubGeocoder(.coordinate(1)), maxRequests: 5, store: InMemoryRequestCountStore())
-        _ = try await geocoder.coordinate(for: address)
-        #expect(await !geocoder.setMaxRequests(nil))
+    @Test func raisingTheLimitWithoutARefusalNeedsNoResync() async {
+        let limiter = limiter(5)
+        _ = await limiter.reserve()
+        #expect(await !limiter.setMaxRequests(nil))
     }
 }
 

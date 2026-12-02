@@ -2,6 +2,15 @@
   "originHash" : "30f74f00242521118f9e7f8caec3b4d3ab6e1142a0a739539a5f517cb2a3f91a",
   "pins" : [
     {
+      "identity" : "addressgeocoder",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/shrtlist/AddressGeocoder",
+      "state" : {
+        "branch" : "main",
+        "revision" : "dd4b72a13444dfda202a3862feb3fa577d6c05cf"
+      }
+    },
+    {
       "identity" : "skopelos",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/albertodebortoli/Skopelos.git",

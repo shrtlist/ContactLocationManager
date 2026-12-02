@@ -9,6 +9,7 @@
 // Posted by AnderCover, modified by community. See post 'Timeline' for change history
 // Retrieved 2026-10-08, License - CC BY-SA 4.0
 
+import AddressGeocoder
 import CoreData
 @preconcurrency import Contacts
 import CoreLocation
@@ -29,7 +30,9 @@ struct ContactKeys: @unchecked Sendable {
 }
 
 actor ContactActor {
-    private let geocoder: any Geocoder
+    private var geocoder: any Geocoder
+    /// Asked before each geocode. Without one there is no request limit.
+    private let limiter: RequestLimiter?
     private let contactKeys: ContactKeys
     /// Looks up contacts by identifier, with their postal addresses. Tests replace it, since the contact
     /// store can't return contacts that were never saved.
@@ -37,11 +40,22 @@ actor ContactActor {
 
     private var hasUpgradedFingerprints = false
 
-    init(geocoder: any Geocoder, contactKeys: ContactKeys,
+    init(geocoder: any Geocoder, limiter: RequestLimiter? = nil, contactKeys: ContactKeys,
          loadContacts: @escaping @Sendable (Set<String>, ContactKeys) throws -> [String: CNContact] = ContactActor.loadFromContactStore) {
         self.geocoder = geocoder
+        self.limiter = limiter
         self.contactKeys = contactKeys
         self.loadContacts = loadContacts
+    }
+
+    /// Geocodes with another geocoder from the next lookup on.
+    func setGeocoder(_ geocoder: any Geocoder) {
+        self.geocoder = geocoder
+    }
+
+    /// Asks every provider again from the next lookup on, if the geocoder leaves rate limited ones out.
+    func clearRateLimits() async {
+        await (geocoder as? any RateLimitClearing)?.clearRateLimits()
     }
 
     /// Builds an annotation for every ContactLocation, looking up only their contacts in one request.
@@ -337,26 +351,40 @@ actor ContactActor {
     }
 
     private func geocode(_ address: CNPostalAddress) async throws(GeocodingError) -> Lookup {
+        // At the request limit the geocoder isn't called at all. The address is looked up again once the limit is raised.
+        if let limiter, await !limiter.reserve() { return .retry }
+
+        let coordinate: CLLocationCoordinate2D?
         do throws(GeocodingError) {
-            guard let coordinate = try await geocoder.coordinate(for: address) else {
-                // The address is personal data, so it stays redacted in the unified log.
-                Logger.geocoding.notice("No match for \(address.addressString, privacy: .private)")
-                return .noMatch
-            }
-            return .located(coordinate)
-        } catch .offline {
+            coordinate = try await geocoder.coordinate(for: address)
+        } catch {
+            // A request that failed to get an answer doesn't count.
+            await limiter?.refund()
+            return try outcome(of: error, for: address)
+        }
+        guard let coordinate else {
+            // The address is personal data, so it stays redacted in the unified log.
+            Logger.geocoding.notice("No match for \(address.addressString, privacy: .private)")
+            return .noMatch
+        }
+        return .located(coordinate)
+    }
+
+    private func outcome(of error: GeocodingError, for address: CNPostalAddress) throws(GeocodingError) -> Lookup {
+        switch error {
+        case .offline:
             throw .offline
-        } catch .cancelled {
+        case .cancelled:
             throw .cancelled
-        } catch .requestLimitReached, .rateLimited {
-            // Expected once the host's limit is used up or a provider is rate limited, and every remaining
-            // address may hit it, so it isn't logged per address.
+        case .rateLimited:
+            // Expected when a provider is rate limited, and every remaining address may hit it,
+            // so it isn't logged per address.
             return .retry
-        } catch .invalidRequest {
+        case .invalidRequest:
             // Every provider rejects the address itself, so it needs correcting, like a no match.
             Logger.geocoding.notice("Invalid address \(address.addressString, privacy: .private)")
             return .noMatch
-        } catch {
+        default:
             // A single provider reports a cancelled request as an ordinary failure, so ask the task itself.
             // Treating it as a failure would send the address to a retry that the cancelled sync never needed.
             if Task.isCancelled { throw .cancelled }

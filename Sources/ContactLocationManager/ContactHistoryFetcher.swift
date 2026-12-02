@@ -9,6 +9,7 @@
 // Posted by AnderCover, modified by community. See post 'Timeline' for change history
 // Retrieved 2026-10-08, License - CC BY-SA 4.0
 
+@_exported import AddressGeocoder
 @preconcurrency import Contacts
 import ContactsChangeHistory
 import ContactsUI
@@ -39,7 +40,7 @@ public final class ContactHistoryFetcher {
     public private(set) var syncError: ContactSyncError?
 
     @ObservationIgnored private let contactActor: ContactActor
-    @ObservationIgnored private let limiter: RequestLimitedGeocoder
+    @ObservationIgnored private let limiter: RequestLimiter
     @ObservationIgnored private var isFetching = false
     @ObservationIgnored private var contactChangeObservation: Task<Void, Never>?
     @ObservationIgnored private var foregroundObservation: Task<Void, Never>?
@@ -92,9 +93,9 @@ public final class ContactHistoryFetcher {
     init(geocoder: any Geocoder,
          maxRequests: Int? = nil,
          contactKeys: [any CNKeyDescriptor] = ContactHistoryFetcher.defaultContactKeys) {
-        limiter = RequestLimitedGeocoder(geocoder: geocoder, maxRequests: maxRequests)
+        limiter = RequestLimiter(maxRequests: maxRequests)
 
-        contactActor = ContactActor(geocoder: limiter, contactKeys: ContactKeys(contactKeys))
+        contactActor = ContactActor(geocoder: geocoder, limiter: limiter, contactKeys: ContactKeys(contactKeys))
 
         authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
 
@@ -190,7 +191,7 @@ public final class ContactHistoryFetcher {
     }
 
     public func setGeocoder(_ geocoder: any Geocoder) async {
-        await limiter.setGeocoder(geocoder)
+        await contactActor.setGeocoder(geocoder)
     }
 
     public func setGeocoder(mapsiAPIKey: String? = nil,
@@ -267,7 +268,7 @@ public final class ContactHistoryFetcher {
         }
 
         // A provider that was rate limited during the last sync is asked again in this one.
-        await limiter.clearRateLimits()
+        await contactActor.clearRateLimits()
 
         while startOver || needsAnotherFetch || needsRetryPass {
             if startOver {

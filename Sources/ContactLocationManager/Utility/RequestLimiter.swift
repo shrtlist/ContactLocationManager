@@ -1,23 +1,18 @@
 //
-//  RequestLimitedGeocoder.swift
+//  RequestLimiter.swift
 //  ContactLocationManager
 //
 
-@preconcurrency import Contacts
-import CoreLocation
-
-/// Allows at most `maxRequests` geocodes in total, counted across launches. Once the limit is
-/// reached it throws `.requestLimitReached` without calling the underlying geocoder.
+/// Allows at most `maxRequests` geocodes in total, counted across launches. The host of the geocoder
+/// asks `reserve()` before each request and doesn't make it when that returns false.
 /// A `nil` limit means no limit.
-actor RequestLimitedGeocoder: Geocoder {
-    private var geocoder: any Geocoder
+actor RequestLimiter {
     private let store: any RequestCountStore
     private var maxRequests: Int?
     private var state = RequestCount()
     private var isLoaded = false
 
-    init(geocoder: any Geocoder, maxRequests: Int?, store: any RequestCountStore = CoreDataRequestCountStore()) {
-        self.geocoder = geocoder
+    init(maxRequests: Int?, store: any RequestCountStore = CoreDataRequestCountStore()) {
         self.maxRequests = maxRequests
         self.store = store
     }
@@ -38,7 +33,9 @@ actor RequestLimitedGeocoder: Geocoder {
         }
     }
 
-    func coordinate(for postalAddress: CNPostalAddress) async throws(GeocodingError) -> CLLocationCoordinate2D? {
+    /// Counts a request and returns true, or returns false when the limit is used up. A request that then
+    /// fails to get an answer is given back with `refund()`.
+    func reserve() async -> Bool {
         await load()
         if let maxRequests, state.count >= maxRequests {
             // Saved once, not for each of the addresses refused after the first.
@@ -46,29 +43,18 @@ actor RequestLimitedGeocoder: Geocoder {
                 state.refused = true
                 store.save(state)
             }
-            throw .requestLimitReached
+            return false
         }
-
-        // Reserve before awaiting so overlapping requests can't overshoot the limit.
+        // Counted before the request is made, so overlapping requests can't overshoot the limit.
         state.count += 1
         store.save(state)
-        do throws(GeocodingError) {
-            return try await geocoder.coordinate(for: postalAddress)
-        } catch {
-            // A request that failed to get an answer doesn't count.
-            state.count -= 1
-            store.save(state)
-            throw error
-        }
+        return true
     }
 
-    /// Geocodes with another geocoder from the next request on. The count and limit carry over.
-    func setGeocoder(_ geocoder: any Geocoder) {
-        self.geocoder = geocoder
-    }
-
-    func clearRateLimits() async {
-        await (geocoder as? any RateLimitClearing)?.clearRateLimits()
+    /// Gives back a request that failed to get an answer, so it doesn't count.
+    func refund() {
+        state.count -= 1
+        store.save(state)
     }
 
     /// Starts counting from zero again, in memory only. The caller clears the stored count, together with

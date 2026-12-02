@@ -1,13 +1,13 @@
 {
-  "originHash" : "f5416096f63076afc45a8a5abe3eab0f2fc1620f186489f7afe1792f9fae7737",
+  "originHash" : "e919ec09d812369708dbd57f91a70a46d5483155bb9e2509423505339fd1b579",
   "pins" : [
     {
       "identity" : "addressgeocoder",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/shrtlist/AddressGeocoder",
       "state" : {
-        "branch" : "main",
-        "revision" : "dd4b72a13444dfda202a3862feb3fa577d6c05cf"
+        "revision" : "dd4b72a13444dfda202a3862feb3fa577d6c05cf",
+        "version" : "1.0.0"
       }
     },
     {

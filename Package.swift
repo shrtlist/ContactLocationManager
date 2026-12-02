@@ -17,7 +17,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/albertodebortoli/Skopelos.git", from: "2.4.3"),
-        .package(url: "https://github.com/shrtlist/AddressGeocoder", branch: "main"),
+        .package(url: "https://github.com/shrtlist/AddressGeocoder", from: "1.0.0"),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.

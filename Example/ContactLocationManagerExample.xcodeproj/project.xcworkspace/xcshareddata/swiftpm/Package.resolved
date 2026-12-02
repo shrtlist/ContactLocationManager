@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/shrtlist/AddressGeocoder",
       "state" : {
-        "branch" : "main",
-        "revision" : "dd4b72a13444dfda202a3862feb3fa577d6c05cf"
+        "revision" : "dd4b72a13444dfda202a3862feb3fa577d6c05cf",
+        "version" : "1.0.0"
       }
     },
     {

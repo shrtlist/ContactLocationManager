@@ -322,6 +322,7 @@ public final class ContactHistoryFetcher {
             } catch {
                 retryWhenActive = true
                 await loadContactLocationAnnotations()
+                await updateHasReachedRequestLimit()
                 return
             }
             advanceSyncProgress(to: Double(index + 1) / Double(contactHistoryChanges.count))
@@ -334,18 +335,14 @@ public final class ContactHistoryFetcher {
         if !contactHistoryChanges.isEmpty || contactLocationAnnotations.isEmpty {
             await loadContactLocationAnnotations()
         }
-        let hasRefusedRequests = await limiter.hasRefusedRequests
-        if hasRefusedRequests, !hasReachedRequestLimit {
-            Logger.geocoding.info("Request limit reached, skipping addresses until it is raised")
-        }
-        hasReachedRequestLimit = hasRefusedRequests
+        await updateHasReachedRequestLimit()
     }
 
     /// Looks up again the addresses that couldn't be asked earlier. Stops, like a history pass, when the
     /// device is offline or the task is cancelled, and after the current contact once a clear has been asked for.
     private func retryPendingOnce() async {
         if await limiter.isAtRequestLimit {
-            hasReachedRequestLimit = await limiter.hasRefusedRequests
+            await updateHasReachedRequestLimit()
             return
         }
         do {
@@ -355,9 +352,16 @@ public final class ContactHistoryFetcher {
         } catch {
             retryWhenActive = true
             await loadContactLocationAnnotations()
-            return
         }
-        hasReachedRequestLimit = await limiter.hasRefusedRequests
+        await updateHasReachedRequestLimit()
+    }
+
+    private func updateHasReachedRequestLimit() async {
+        let hasRefusedRequests = await limiter.hasRefusedRequests
+        if hasRefusedRequests, !hasReachedRequestLimit {
+            Logger.geocoding.info("Request limit reached, skipping addresses until it is raised")
+        }
+        hasReachedRequestLimit = hasRefusedRequests
     }
 
     /// A sync can run several passes, each counting from 0, so the progress holds rather than going back.

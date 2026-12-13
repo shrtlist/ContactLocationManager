@@ -3,7 +3,7 @@ import Contacts
 import CoreLocation
 import MapKit
 import Synchronization
-import AddressGeocoder
+import FailoverGeocoder
 @testable import ContactLocationManager
 
 final class StubGeocoder: Geocoder {

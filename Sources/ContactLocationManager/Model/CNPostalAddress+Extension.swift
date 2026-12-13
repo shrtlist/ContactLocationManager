@@ -5,7 +5,7 @@
 //  Created by Marco Abundo on 10/12/26.
 //
 
-import AddressGeocoder
+import FailoverGeocoder
 import Contacts
 import CryptoKit
 

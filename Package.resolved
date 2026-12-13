@@ -1,13 +1,13 @@
 {
-  "originHash" : "e919ec09d812369708dbd57f91a70a46d5483155bb9e2509423505339fd1b579",
+  "originHash" : "cb0b9c2ce550b76719317e1b5b7c3e76c1e5d0049e02569e454de5e76c496daa",
   "pins" : [
     {
-      "identity" : "addressgeocoder",
+      "identity" : "failovergeocoder",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/shrtlist/AddressGeocoder",
+      "location" : "https://github.com/shrtlist/FailoverGeocoder",
       "state" : {
-        "revision" : "c35ef408eed9524dabc5c139d87c487d0b46700b",
-        "version" : "1.0.0"
+        "revision" : "24c7c50319d1674bc96674dd8558080ab8afc2aa",
+        "version" : "2.0.0"
       }
     },
     {

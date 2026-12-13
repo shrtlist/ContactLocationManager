@@ -1,4 +1,4 @@
-import AddressGeocoder
+import FailoverGeocoder
 import Contacts
 import Testing
 import CoreLocation

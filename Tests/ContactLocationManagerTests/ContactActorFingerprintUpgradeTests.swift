@@ -1,4 +1,4 @@
-import AddressGeocoder
+import FailoverGeocoder
 @preconcurrency import Contacts
 import CoreLocation
 import Testing

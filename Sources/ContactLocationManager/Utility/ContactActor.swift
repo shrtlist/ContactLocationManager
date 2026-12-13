@@ -9,7 +9,7 @@
 // Posted by AnderCover, modified by community. See post 'Timeline' for change history
 // Retrieved 2026-10-08, License - CC BY-SA 4.0
 
-import AddressGeocoder
+import FailoverGeocoder
 import CoreData
 @preconcurrency import Contacts
 import CoreLocation

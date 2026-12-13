@@ -9,7 +9,7 @@
 // Posted by AnderCover, modified by community. See post 'Timeline' for change history
 // Retrieved 2026-10-08, License - CC BY-SA 4.0
 
-@_exported import AddressGeocoder
+@_exported import FailoverGeocoder
 @preconcurrency import Contacts
 import ContactsChangeHistory
 import ContactsUI

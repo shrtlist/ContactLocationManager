@@ -273,8 +273,10 @@ public final class ContactHistoryFetcher {
         while startOver || needsAnotherFetch || needsRetryPass {
             if startOver {
                 startOver = false
-                await contactActor.resetStore()
+                // The count in memory goes first: a `setMaxRequests` that runs between these two awaits could
+                // otherwise save the old count again after the store was cleared.
                 await limiter.discardCount()
+                await contactActor.resetStore()
                 contactLocationAnnotations = []
                 ungeocodedAddresses = []
                 pendingAddressCount = 0

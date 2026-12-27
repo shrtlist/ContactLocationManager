@@ -96,11 +96,21 @@ final class ExampleModel {
 
     var requestLimit: Int? { limitsRequests ? maxRequests : nil }
 
+    private var countGeneration = 0
+
     func refreshCounts() async {
         // Reading contacts before the user has been asked would raise the system prompt by itself.
         let status = CNContactStore.authorizationStatus(for: .contacts)
         guard status == .authorized || status == .limited else { return }
+
+        countGeneration += 1
+
+        let mine = countGeneration
+
         guard let counts = await Self.countContactsAndAddresses() else { return }
+        
+        guard mine == countGeneration else { return } // a newer count has started
+
         contactCount = counts.contacts
         addressCount = counts.addresses
     }

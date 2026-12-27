@@ -22,7 +22,8 @@ extension Skopelos {
     }
 }
 
-// Skopelos serializes access to its contexts itself, so sharing one client across actors is safe.
+// Skopelos serializes access to its contexts itself, so sharing one client across actors is safe once its
+// write context exists. That context is a `lazy var`, which isn't thread-safe, so `shared` creates it up front.
 final class SkopelosClient: Skopelos, @unchecked Sendable {
     private static let modelURL: URL = {
         guard let modelURL = Bundle.module.url(forResource: "ContactLocationManager", withExtension: "momd") else {
@@ -31,7 +32,12 @@ final class SkopelosClient: Skopelos, @unchecked Sendable {
         return modelURL
     }()
 
-    static let shared = SkopelosClient(coreDataStack: makeStack(), allowsConcurrentWritings: false)
+    static let shared: SkopelosClient = {
+        let client = SkopelosClient(coreDataStack: makeStack(), allowsConcurrentWritings: false)
+        // An empty write creates the lazy write context before two actors can race to do it.
+        client.writeSync { _ in }
+        return client
+    }()
 
     /// Skopelos reads, and parents its write contexts, on `mainContext`, which it makes a main-queue context.
     /// Replacing it with a private-queue one under the same root keeps the same chain of contexts, so reads still

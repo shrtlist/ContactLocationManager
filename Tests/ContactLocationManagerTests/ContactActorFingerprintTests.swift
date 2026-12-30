@@ -112,6 +112,38 @@ extension SharedStoreTests {
             await actor.delete(contactIdentifier: contact.identifier)
         }
 
+        /// A first sync reads the full history, which starts by dropping everything. After a pause it is replayed.
+        @Test func replayingAFullHistoryKeepsTheAnswersAlreadyPaidFor() async throws {
+            let geocoder = StopsAfterGeocoder(finding: 2, then: .offline)
+            let actor = actor(geocoder)
+            let contact = makeContact(streets: ["1 Main St", "2 Main St", "3 Main St"])
+            let history: [ContactHistoryChange] = [.removeAll(except: [contact.identifier]), .insert(contact)]
+
+            try await actor.apply(history[0])
+            await #expect(throws: GeocodingError.offline) { try await actor.apply(history[1]) }
+
+            geocoder.recover()
+            for change in history { try await actor.apply(change) }
+
+            #expect(geocoder.calls == 4)
+            #expect(await actor.storedAddressIds(forContactId: contact.identifier).located.count == 3)
+            await actor.delete(contactIdentifier: contact.identifier)
+        }
+
+        @Test func aFullHistoryForgetsContactsItDoesNotAddBack() async throws {
+            let actor = actor(ScriptedGeocoder(.latitude(1)))
+            let kept = makeContact(streets: ["1 Main St"])
+            let gone = makeContact(streets: ["2 Main St"])
+            try await actor.apply(.insert(kept))
+            try await actor.apply(.insert(gone))
+
+            try await actor.apply(.removeAll(except: [kept.identifier]))
+
+            #expect(await actor.storedAddressIds(forContactId: kept.identifier).located.count == 1)
+            #expect(await actor.storedAddressIds(forContactId: gone.identifier).located.isEmpty)
+            await actor.delete(contactIdentifier: kept.identifier)
+        }
+
         @Test func aCancelledSyncStoresNothing() async throws {
             let geocoder = StopsAfterGeocoder(finding: 2, then: .cancelled)
             let actor = actor(geocoder)

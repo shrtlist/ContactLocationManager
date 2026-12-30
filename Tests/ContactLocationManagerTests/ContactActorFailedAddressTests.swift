@@ -161,7 +161,7 @@ extension SharedStoreTests {
             let (contact, _) = self.contact(streets: ["Bad St"])
             try await actor.apply(.insert(contact))
 
-            try await actor.apply(.removeAll)
+            try await actor.apply(.removeAll(except: []))
 
             let stored = await actor.storedAddressIds(forContactId: contact.identifier)
             #expect(stored.failed.isEmpty)

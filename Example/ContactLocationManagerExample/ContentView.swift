@@ -78,18 +78,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section("Contact Locations") {
-                    ForEach(fetcher.contactLocationAnnotations, id: \.self) { annotation in
-                        VStack(alignment: .leading) {
-                            Text(annotation.title ?? "No name")
-                            Text(annotation.subtitle ?? "")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("\(annotation.coordinate.latitude), \(annotation.coordinate.longitude)")
-                                .font(.caption2)
-                        }
-                    }
-                }
+                ContactLocationsSection(fetcher: fetcher)
             }
             .navigationTitle("Example")
             .toolbar {
@@ -123,6 +112,26 @@ struct ContentView: View {
         case .authorized: "Authorized"
         case .limited: "Limited"
         @unknown default: "Unknown"
+        }
+    }
+}
+
+/// A view of its own, so the list is sorted again when the locations change, not on each step of the progress bar.
+private struct ContactLocationsSection: View {
+    let fetcher: ContactHistoryFetcher
+
+    var body: some View {
+        Section("Contact Locations") {
+            ForEach(fetcher.contactLocationAnnotations.sortedByName(), id: \.self) { annotation in
+                VStack(alignment: .leading) {
+                    Text(annotation.title ?? "No name")
+                    Text(annotation.subtitle ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("\(annotation.coordinate.latitude), \(annotation.coordinate.longitude)")
+                        .font(.caption2)
+                }
+            }
         }
     }
 }

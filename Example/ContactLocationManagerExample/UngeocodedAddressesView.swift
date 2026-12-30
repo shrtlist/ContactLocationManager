@@ -15,7 +15,7 @@ struct UngeocodedAddressesView: View {
 
     var body: some View {
         NavigationStack {
-            List(fetcher.ungeocodedAddresses) { address in
+            List(fetcher.ungeocodedAddresses.sortedByName()) { address in
                 Button {
                     editing = address
                 } label: {

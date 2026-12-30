@@ -32,8 +32,8 @@ public final class ContactHistoryFetcher {
     /// the addresses that couldn't be asked, as well as applying the changes.
     public private(set) var syncProgress: Double?
 
-    /// True when contacts were skipped because the request limit was reached.
-    /// Cleared by `setMaxRequests(_:)` once the limit is raised.
+    /// True when addresses were skipped because the request limit was reached.
+    /// Cleared by `setMaxRequests(_:)` once the limit is raised, and by `reset()`.
     public private(set) var hasReachedRequestLimit = false
 
     /// Why the fetcher couldn't read Contacts the last time it asked for changes, or `nil` if it could.
@@ -129,7 +129,7 @@ public final class ContactHistoryFetcher {
     /// Calling it again syncs again, and applies the `maxRequests` it is given.
     ///
     /// `maxRequests` is the total number of addresses that will ever be geocoded, or `nil` for no limit.
-    /// Contacts beyond it are skipped and `hasReachedRequestLimit` becomes true. It's a parameter here
+    /// Addresses beyond it are skipped and `hasReachedRequestLimit` becomes true. It's a parameter here
     /// so the first sync can't run under a limit the host hasn't decided yet: a subscriber's first sync
     /// must not be capped at the free limit. To change it later, for example when the user subscribes,
     /// call `setMaxRequests(_:)`.

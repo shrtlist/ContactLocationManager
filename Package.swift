@@ -17,7 +17,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/albertodebortoli/Skopelos.git", from: "2.4.3"),
-        .package(url: "https://github.com/shrtlist/FailoverGeocoder", from: "2.0.0"),
+        .package(url: "https://github.com/shrtlist/FailoverGeocoder", from: "2.0.2"),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.

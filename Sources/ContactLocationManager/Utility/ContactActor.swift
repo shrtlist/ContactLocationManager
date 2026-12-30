@@ -17,7 +17,9 @@ import OSLog
 
 /// A single change reported by the contact store's change history.
 enum ContactHistoryChange: Sendable {
-    case removeAll
+    /// Forget every contact but these, which the same history adds back. Their stored answers are kept, so
+    /// reading the full history again doesn't look up, or count, unchanged addresses a second time.
+    case removeAll(except: Set<String>)
     case insert(CNContact)
     case update(CNContact)
     case delete(contactIdentifier: String)
@@ -29,6 +31,11 @@ struct ContactKeys: @unchecked Sendable {
     init(_ descriptors: [any CNKeyDescriptor]) { self.descriptors = descriptors }
 }
 
+/// Looks up addresses and stores the answers.
+///
+/// Relies on `ContactHistoryFetcher.runSync()` to make one change at a time. The actor alone doesn't ensure that:
+/// each lookup is an `await`, so overlapping calls could look up, and count, the same address twice, or store
+/// an answer after `resetStore()`.
 actor ContactActor {
     private var geocoder: any Geocoder
     /// Asked before each geocode. Without one there is no request limit.
@@ -111,10 +118,10 @@ actor ContactActor {
         }
     }
 
-    /// Throws .offline or .cancelled before touching the store if the change couldn't be geocoded.
+    /// Throws `.offline` or `.cancelled` if the change couldn't be geocoded in full. See `lookUpAndStore` for what is kept.
     func apply(_ change: ContactHistoryChange) async throws(GeocodingError) {
         switch change {
-        case .removeAll: removeAll()
+        case .removeAll(let keptContactIds): removeAll(except: keptContactIds)
         case .insert(let contact): try await insert(contact)
         case .update(let contact): try await update(with: contact)
         case .delete(let identifier): delete(contactIdentifier: identifier)
@@ -130,10 +137,14 @@ actor ContactActor {
         }
     }
 
-    func removeAll() {
+    func removeAll(except keptContactIds: Set<String>) {
         SkopelosClient.shared.writeSync { context in
-            ContactLocation.SK_removeAll(context)
-            FailedAddress.SK_removeAll(context)
+            for location in ContactLocation.SK_all(context) where !keptContactIds.contains(location.contactId) {
+                location.SK_remove(context)
+            }
+            for failure in FailedAddress.SK_all(context) where !keptContactIds.contains(failure.contactId) {
+                failure.SK_remove(context)
+            }
         }
     }
 
@@ -312,8 +323,8 @@ actor ContactActor {
 
     /// Geocodes the given addresses and stores the answers, keyed by postal address identifier.
     /// Throws `.offline` or `.cancelled` so the sync can pause. Going offline part way keeps the answers
-    /// already paid for, so the replay asks only for the rest. A cancelled sync stores nothing, because
-    /// `reset()` may be clearing the store at that moment.
+    /// already paid for, so the replay asks only for the rest. A cancelled sync stores nothing
+    /// for this contact, so the replay asks for all of its addresses again.
     @discardableResult
     private func lookUpAndStore(_ addresses: [CNLabeledValue<CNPostalAddress>], for contact: CNContact) async throws(GeocodingError) -> [String: Lookup] {
         var lookups: [String: Lookup] = [:]

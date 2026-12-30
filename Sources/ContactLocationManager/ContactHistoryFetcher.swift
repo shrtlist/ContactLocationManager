@@ -32,8 +32,9 @@ public final class ContactHistoryFetcher {
     /// the addresses that couldn't be asked, as well as applying the changes.
     public private(set) var syncProgress: Double?
 
-    /// True when contacts were skipped because the request limit was reached.
-    /// Cleared by `setMaxRequests(_:)` once the limit is raised.
+    /// True while addresses are waiting because the request limit was reached.
+    /// Cleared by `setMaxRequests(_:)` once the limit is raised, by `reset()`, and by the sync that finds
+    /// none of them waiting any more, for example because their contacts were deleted.
     public private(set) var hasReachedRequestLimit = false
 
     /// Why the fetcher couldn't read Contacts the last time it asked for changes, or `nil` if it could.
@@ -41,6 +42,8 @@ public final class ContactHistoryFetcher {
 
     @ObservationIgnored private let contactActor: ContactActor
     @ObservationIgnored private let limiter: RequestLimiter
+    @ObservationIgnored private let readAuthorizationStatus: @Sendable () -> CNAuthorizationStatus
+    @ObservationIgnored private let readHistory: @Sendable (Data?) async throws -> (Data?, [ContactHistoryChange])
     @ObservationIgnored private var isFetching = false
     @ObservationIgnored private var contactChangeObservation: Task<Void, Never>?
     @ObservationIgnored private var foregroundObservation: Task<Void, Never>?
@@ -90,14 +93,19 @@ public final class ContactHistoryFetcher {
     }
 
     /// Internal so tests can build their own fetchers; hosts use `configure(...)` and `shared`.
+    /// Tests also replace `readAuthorizationStatus` and `readHistory`, since they have no access to Contacts.
     init(geocoder: any Geocoder,
          maxRequests: Int? = nil,
-         contactKeys: [any CNKeyDescriptor] = ContactHistoryFetcher.defaultContactKeys) {
+         contactKeys: [any CNKeyDescriptor] = ContactHistoryFetcher.defaultContactKeys,
+         readAuthorizationStatus: @escaping @Sendable () -> CNAuthorizationStatus = { CNContactStore.authorizationStatus(for: .contacts) },
+         readHistory: @escaping @Sendable (Data?) async throws -> (Data?, [ContactHistoryChange]) = ContactHistoryFetcher.fetchHistory) {
+        self.readAuthorizationStatus = readAuthorizationStatus
+        self.readHistory = readHistory
         limiter = RequestLimiter(maxRequests: maxRequests)
 
         contactActor = ContactActor(geocoder: geocoder, limiter: limiter, contactKeys: ContactKeys(contactKeys))
 
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
 
         if hasAccess {
             Task { await loadContactLocationAnnotations() }
@@ -116,12 +124,12 @@ public final class ContactHistoryFetcher {
     /// answered. Returns at once for any other status. `start()` does this itself, so call it only to show
     /// the prompt before the host is ready to sync. It doesn't sync: `start()` does.
     public func requestAccess() async {
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
         guard authorizationStatus == .notDetermined else { return }
         // The answer is read from the status, which says more than the granted flag: it tells limited
         // from full access.
         _ = try? await CNContactStore().requestAccess(for: .contacts)
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
     }
 
     /// Asks for Contacts access if the user hasn't been asked yet, then syncs now, and again whenever the
@@ -129,14 +137,14 @@ public final class ContactHistoryFetcher {
     /// Calling it again syncs again, and applies the `maxRequests` it is given.
     ///
     /// `maxRequests` is the total number of addresses that will ever be geocoded, or `nil` for no limit.
-    /// Contacts beyond it are skipped and `hasReachedRequestLimit` becomes true. It's a parameter here
+    /// Addresses beyond it are skipped and `hasReachedRequestLimit` becomes true. It's a parameter here
     /// so the first sync can't run under a limit the host hasn't decided yet: a subscriber's first sync
     /// must not be capped at the free limit. To change it later, for example when the user subscribes,
     /// call `setMaxRequests(_:)`.
     ///
     /// It waits for the user's answer before the first sync. If something else in the app already raised
     /// the prompt, for example another `CNContactStore` reading contacts, it waits for that same answer.
-    /// If access is denied, nothing syncs.
+    /// If access is denied, nothing syncs. Cancelling the task that calls this doesn't stop a sync that has begun.
     ///
     /// The fetcher listens for `CNContactStoreDidChange` from here on. The system delivers a change made
     /// while the app was away once the app is active again, so the host needs no foreground handling.
@@ -179,7 +187,7 @@ public final class ContactHistoryFetcher {
     /// running sync reads the changes again straight afterwards.
     func fetchChanges() async {
         // Access can be granted through another CNContactStore, which this fetcher wouldn't otherwise see.
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
         guard hasAccess else { return }
         await requestSync()
     }
@@ -220,7 +228,7 @@ public final class ContactHistoryFetcher {
     public func setMaxRequests(_ maxRequests: Int?) async {
         let shouldRetrySkipped = await limiter.setMaxRequests(maxRequests)
         // Also right after a launch, when requests refused last time are remembered but no sync has finished yet.
-        hasReachedRequestLimit = await limiter.hasRefusedRequests
+        hasReachedRequestLimit = await isLimitHoldingAddressesBack()
         guard shouldRetrySkipped else { return }
         needsRetryPass = true
         await syncIfReady()
@@ -234,19 +242,21 @@ public final class ContactHistoryFetcher {
 
     /// For calls that aren't asking for a sync themselves, so they can't start one before the host is ready.
     private func syncIfReady() async {
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
         guard isStarted, hasAccess else { return }
         await requestSync()
     }
 
     /// Looks up again the addresses that couldn't be asked, and syncs if the last pass stopped early or
     /// access has been granted since the fetcher last looked, for example by a prompt that just closed.
-    private func syncOnActivation() async {
+    /// Internal so tests can call it without waiting for a notification to be delivered.
+    func syncOnActivation() async {
         let hadAccess = hasAccess
-        authorizationStatus = CNContactStore.authorizationStatus(for: .contacts)
+        authorizationStatus = readAuthorizationStatus()
         guard hasAccess else { return }
         needsRetryPass = true
-        if retryWhenActive || !hadAccess { needsAnotherFetch = true }
+        // A running sync may still stop early, and would only say so in `retryWhenActive` after this.
+        if retryWhenActive || !hadAccess || isFetching { needsAnotherFetch = true }
         await runSync()
     }
 
@@ -259,9 +269,19 @@ public final class ContactHistoryFetcher {
     /// that started meanwhile would read the same changes again. A change that arrives during a
     /// sync is picked up by another pass straight afterwards.
     /// Clearing also happens here, between passes, so it can't interleave with a running pass.
+    /// `ContactActor` and `RequestLimiter` rely on this too.
+    ///
+    /// The passes run in a task of their own: they also do the work of calls that were folded into them, so
+    /// cancelling the caller that happened to come first mustn't stop them.
     private func runSync() async {
         guard !isFetching else { return }
         isFetching = true
+        await Task { await runRequestedPasses() }.value
+    }
+
+    /// Only for `runSync()`. There is no `await` between the last check for more work and clearing
+    /// `isFetching`, so a call can't be folded into a sync that is already over.
+    private func runRequestedPasses() async {
         defer {
             isFetching = false
             syncProgress = nil
@@ -304,7 +324,7 @@ public final class ContactHistoryFetcher {
         let contactHistoryChanges: [ContactHistoryChange]
 
         do {
-            (token, contactHistoryChanges) = try await Self.fetchHistory(startingToken: startingToken)
+            (token, contactHistoryChanges) = try await readHistory(startingToken)
         } catch {
             Logger.contacts.error("Contacts history fetch failed: \(logDescription(of: error), privacy: .public)")
             if startingToken != nil, isUnusableChangeHistoryToken(error) {
@@ -360,11 +380,18 @@ public final class ContactHistoryFetcher {
     }
 
     private func updateHasReachedRequestLimit() async {
-        let hasRefusedRequests = await limiter.hasRefusedRequests
-        if hasRefusedRequests, !hasReachedRequestLimit {
+        let isHoldingAddressesBack = await isLimitHoldingAddressesBack()
+        if isHoldingAddressesBack, !hasReachedRequestLimit {
             Logger.geocoding.info("Request limit reached, skipping addresses until it is raised")
         }
-        hasReachedRequestLimit = hasRefusedRequests
+        hasReachedRequestLimit = isHoldingAddressesBack
+    }
+
+    /// The limiter remembers a refusal until the limit is raised, even if the refused addresses are gone.
+    private func isLimitHoldingAddressesBack() async -> Bool {
+        // The limiter is asked last, so a limit raised while the store is read is seen.
+        guard await contactActor.pendingCount() > 0 else { return false }
+        return await limiter.hasRefusedRequests
     }
 
     /// A sync can run several passes, each counting from 0, so the progress holds rather than going back.

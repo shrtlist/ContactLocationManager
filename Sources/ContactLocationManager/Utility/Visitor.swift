@@ -13,21 +13,42 @@
 
 /// Collects change history events synchronously. Not `Sendable`; create it, fill it and read it within a single call.
 final class Visitor: NSObject, CNChangeHistoryEventVisitor {
-    private(set) var changes: [ContactHistoryChange] = []
+    private var recorded: [ContactHistoryChange] = []
+    private var dropsEverything = false
+    private var addedContactIds: Set<String> = []
+
+    /// A full history starts by dropping everything and then adds every contact back, so the drop spares those.
+    var changes: [ContactHistoryChange] {
+        dropsEverything ? [.removeAll(except: addedContactIds)] + recorded : recorded
+    }
 
     func visit(_ event: CNChangeHistoryDropEverythingEvent) {
-        changes.append(.removeAll)
+        dropEverything()
     }
     
     func visit(_ event: CNChangeHistoryAddContactEvent) {
-        changes.append(.insert(event.contact))
+        add(event.contact)
     }
     
     func visit(_ event: CNChangeHistoryUpdateContactEvent) {
-        changes.append(.update(event.contact))
+        recorded.append(.update(event.contact))
     }
     
     func visit(_ event: CNChangeHistoryDeleteContactEvent) {
-        changes.append(.delete(contactIdentifier: event.contactIdentifier))
+        recorded.append(.delete(contactIdentifier: event.contactIdentifier))
+    }
+
+    // Apart from the events, which tests can't create.
+
+    func dropEverything() {
+        // Whatever came before is dropped too.
+        recorded = []
+        addedContactIds = []
+        dropsEverything = true
+    }
+
+    func add(_ contact: CNContact) {
+        addedContactIds.insert(contact.identifier)
+        recorded.append(.insert(contact))
     }
 }

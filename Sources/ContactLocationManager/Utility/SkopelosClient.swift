@@ -54,7 +54,6 @@ final class SkopelosClient: Skopelos, @unchecked Sendable {
     }
 
     override func handleError(_ error: NSError) {
-        // clients should do the right thing here
         Logger.persistence.error("Skopelos error: \(error.localizedDescription, privacy: .public)")
     }
 }

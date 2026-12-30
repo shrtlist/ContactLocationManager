@@ -59,7 +59,7 @@ The fetcher doesn't sync by itself. Call `start(maxRequests:)` when you're ready
 | `pendingAddressCount: Int` | Addresses that couldn't be asked yet, because of a provider error, a rate limit or the request limit. They are in neither `contactLocationAnnotations` nor `ungeocodedAddresses`, and are looked up again by the next sync. Show it, for example, as "Waiting to retry". |
 | `authorizationStatus: CNAuthorizationStatus` | The current Contacts permission. |
 | `syncProgress: Double?` | 0...1 while a sync is running, `nil` when idle. It covers reading the history, applying the changes and looking up again the addresses that couldn't be asked. Counts contacts, not addresses. |
-| `hasReachedRequestLimit: Bool` | True when addresses were skipped because the request limit was reached. |
+| `hasReachedRequestLimit: Bool` | True while addresses are waiting because the request limit was reached. It becomes false when the limit is raised, after a `reset()`, or when none are waiting any more, for example because their contacts were deleted. |
 | `syncError: ContactSyncError?` | Why the fetcher couldn't read Contacts the last time it asked for changes (`.contactsUnreadable(underlying:)`), or `nil` if it could. Denied access isn't an error: read `authorizationStatus` for that. |
 
 ### Observing from UIKit

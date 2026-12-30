@@ -31,6 +31,11 @@ struct ContactKeys: @unchecked Sendable {
     init(_ descriptors: [any CNKeyDescriptor]) { self.descriptors = descriptors }
 }
 
+/// Looks up addresses and stores the answers.
+///
+/// Relies on `ContactHistoryFetcher.runSync()` to make one change at a time. The actor alone doesn't ensure that:
+/// each lookup is an `await`, so overlapping calls could look up, and count, the same address twice, or store
+/// an answer after `resetStore()`.
 actor ContactActor {
     private var geocoder: any Geocoder
     /// Asked before each geocode. Without one there is no request limit.

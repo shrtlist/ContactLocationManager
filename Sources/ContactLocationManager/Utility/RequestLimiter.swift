@@ -6,6 +6,9 @@
 /// Allows at most `maxRequests` geocodes in total, counted across launches. The host of the geocoder
 /// asks `reserve()` before each request and doesn't make it when that returns false.
 /// A `nil` limit means no limit.
+///
+/// Relies on `ContactHistoryFetcher.runSync()` for one request at a time and no `discardCount()` during one.
+/// Otherwise a `refund()` could arrive after the count was discarded and take it below zero.
 actor RequestLimiter {
     private let store: any RequestCountStore
     private var maxRequests: Int?

@@ -39,12 +39,12 @@ struct ContentView: View {
                                                    set: { model.usesMapKit = $0 }))
                         .disabled(!model.hasProviderBesidesMapKit || model.usesMockGeocoder || isSyncing)
                     // Shown off when there's no key or the mock is on, whatever the saved setting.
-                    Toggle("Mapsi", isOn: Binding(get: { model.usesMapsi && model.mapsiAPIKey != nil && !model.usesMockGeocoder },
+                    Toggle("Mapsi", isOn: Binding(get: { model.isMapsiOn && !model.usesMockGeocoder },
                                                   set: { model.usesMapsi = $0 }))
                         // With MapKit off, the last provider on can't be switched off.
                         .disabled(model.mapsiAPIKey == nil || model.usesMockGeocoder || isSyncing
                                   || (model.isMapsiOn && !model.usesMapKit && !model.isGoogleOn))
-                    Toggle("Google", isOn: Binding(get: { model.usesGoogle && model.googleAPIKey != nil && !model.usesMockGeocoder },
+                    Toggle("Google", isOn: Binding(get: { model.isGoogleOn && !model.usesMockGeocoder },
                                                    set: { model.usesGoogle = $0 }))
                         .disabled(model.googleAPIKey == nil || model.usesMockGeocoder || isSyncing
                                   || (model.isGoogleOn && !model.usesMapKit && !model.isMapsiOn))

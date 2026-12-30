@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/shrtlist/FailoverGeocoder",
       "state" : {
-        "revision" : "24c7c50319d1674bc96674dd8558080ab8afc2aa",
-        "version" : "2.0.0"
+        "revision" : "5de70b965f2f841c7f550790afc015b82c17614b",
+        "version" : "2.0.1"
       }
     },
     {
